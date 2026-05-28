@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chaos Drop Game</title>
+
+  <!-- React -->
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+
+  <!-- Babel -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- Tailwind -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    body {
+      margin: 0;
+      background: black;
+      overflow-x: hidden;
+      font-family: sans-serif;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+
+const { useEffect, useMemo, useRef, useState } = React;
+
+const rarityData = {
+  rare: {
+    name: '희귀',
+    color: 'from-green-400 to-green-600',
+    glow: 'shadow-green-500/50',
+    chance: 0.35,
+    icon: '🟢',
+    rewards: ['코인 더미', '파워 포인트', '희귀 장비'],
+  },
+  superRare: {
+    name: '초희귀',
+    color: 'from-blue-400 to-blue-700',
+    glow: 'shadow-blue-500/50',
+    chance: 0.28,
+    icon: '🔵',
+    rewards: ['대형 코인', '초희귀 장비', '강화 카드'],
+  },
+  epic: {
+    name: '영웅',
+    color: 'from-purple-400 to-purple-700',
+    glow: 'shadow-purple-500/50',
+    chance: 0.2,
+    icon: '🟣',
+    rewards: ['영웅 장비', '스킨 조각', '강화 상자'],
+  },
+  mythic: {
+    name: '신화',
+    color: 'from-red-400 to-red-700',
+    glow: 'shadow-red-500/50',
+    chance: 0.12,
+    icon: '🔴',
+    rewards: ['신화 장비', '특수 효과', '초강화 아이템'],
+  },
+  legendary: {
+    name: '전설',
+    color: 'from-yellow-300 to-yellow-500',
+    glow: 'shadow-yellow-400/60',
+    chance: 0.045,
+    icon: '🟡',
+    rewards: ['전설 스킨', '전설 무기', '궁극 강화'],
+  },
+  chaos: {
+    name: '카오스',
+    color: 'from-pink-500 via-yellow-300 to-cyan-400',
+    glow: 'shadow-pink-500/70',
+    chance: 0.005,
+    icon: '🌈',
+    rewards: ['카오스 한정 장비', '카오스 스킨', '카오스 코어'],
+  },
+};
+
+const wheelRewards = [100, 500, 1000, 5000];
+
+function ChaosDropGame() {
+  const [coins, setCoins] = useState(3000);
+  const [crystals, setCrystals] = useState(1000);
+  const [drops, setDrops] = useState([]);
+  const [inventory, setInventory] = useState([]);
+
+  const sellPrices = {
+    rare: 500,
+    superRare: 1000,
+    epic: 1500,
+    mythic: 2000,
+    legendary: 2500,
+    chaos: 100,
+  };
+  const [message, setMessage] = useState('돌림판을 돌려 코인을 모으세요!');
+  const [showInventory, setShowInventory] = useState(false);
+  const [wheelRotation, setWheelRotation] = useState(0);
+  const [isSpinning, setIsSpinning] = useState(false);
+  const [upgradeEffects, setUpgradeEffects] = useState(false);
+  const [screen, setScreen] = useState('main');
+
+  const canvasRef = useRef(null);
+  const keysRef = useRef({});
+  const gameLoopRef = useRef(null);
+
+  const [playerHp, setPlayerHp] = useState(6000);
+  const [bossHp, setBossHp] = useState(100000);
+  const [bossResult, setBossResult] = useState('');
+  const [hitCount, setHitCount] = useState(0);
+  const [ultimateReady, setUltimateReady] = useState(false);
+
+  const playerRef = useRef({
+    x: 80,
+    y: 250,
+    bullets: 3,
+    reloads: [0, 0, 0],
+  });
+
+  const bossRef = useRef({
+    x: 700,
+    y: 220,
+    direction: 1,
+  });
+
+  const bulletsRef = useRef([]);
+  const bossBulletsRef = useRef([]);
+  const bossRewardClaimedRef = useRef(false);
+  const lastDamageTimeRef = useRef(Date.now());
+  const lastHealTimeRef = useRef(Date.now());
+
+  function spinWheel() {
+    if (isSpinning) return;
+
+    if (crystals < 500) {
+      setMessage('❌ 크리스탈이 부족합니다! 돌림판에는 500 크리스탈이 필요합니다!');
+      return;
+    }
+
+    setCrystals((prev) => prev - 500);
+
+    setIsSpinning(true);
+
+    const reward = wheelRewards[Math.floor(Math.random() * wheelRewards.length)];
+    const extraRotation = 1440 + Math.random() * 720;
+
+    setWheelRotation((prev) => prev + extraRotation);
+
+    setTimeout(() => {
+      setCoins((prev) => prev + reward);
+      setMessage(`🎰 ${reward} 코인을 획득했습니다!`);
+      setIsSpinning(false);
+    }, 3000);
+  }
+
+  function getRandomRarity() {
+    const r = Math.random();
+    let total = 0;
+
+    for (const key of Object.keys(rarityData)) {
+      total += rarityData[key].chance;
+
+      if (r <= total) {
+        return key;
+      }
+    }
+
+    return 'rare';
+  }
+
+  function buyDrop() {
+    if (coins < 1000) {
+      setMessage('❌ 코인이 부족합니다!');
+      return;
+    }
+
+    setCoins((prev) => prev - 1000);
+
+    const rarity = getRandomRarity();
+
+    const newDrop = {
+      id: Date.now() + Math.random(),
+      rarity,
+      upgradeChances: 4,
+    };
+
+    setDrops((prev) => [...prev, newDrop]);
+
+    setMessage('✨ 카오스 드롭을 구매했습니다!');
+  }
+
+  function processDrop(dropId) {
+    const selectedDrop = drops.find((d) => d.id === dropId);
+
+    if (!selectedDrop) return;
+
+    if (selectedDrop.upgradeChances > 0) {
+      const rarityKeys = Object.keys(rarityData);
+      const currentIndex = rarityKeys.indexOf(selectedDrop.rarity);
+
+      let nextRarity = selectedDrop.rarity;
+
+      if (Math.random() < 0.5 && currentIndex < rarityKeys.length - 1) {
+        nextRarity = rarityKeys[currentIndex + 1];
+
+        setUpgradeEffects(true);
+
+        setTimeout(() => {
+          setUpgradeEffects(false);
+        }, 800);
+
+        setMessage(`✨ 강화 성공! ${rarityData[nextRarity].name} 등급 상승!`);
+      } else {
+        setMessage('💥 강화 실패!');
+      }
+
+      setDrops((prev) =>
+        prev.map((d) =>
+          d.id === dropId
+            ? {
+                ...d,
+                rarity: nextRarity,
+                upgradeChances: d.upgradeChances - 1,
+              }
+            : d
+        )
+      );
+
+      return;
+    }
+
+    const rarityInfo = rarityData[selectedDrop.rarity] || rarityData.rare;
+
+    const rewardPool = rarityInfo.rewards;
+
+    const itemAmount =
+      Math.random() < 0.7
+        ? 1
+        : Math.random() < 0.9
+        ? 2
+        : Math.random() < 0.98
+        ? 4
+        : 8;
+
+    const randomReward = rewardPool[Math.floor(Math.random() * rewardPool.length)];
+
+    const item = {
+      id: Date.now() + Math.random(),
+      rarity: selectedDrop.rarity,
+      name: `${rarityInfo.icon} ${randomReward} x${itemAmount}`,
+    };
+
+    setInventory((prev) => [...prev, item]);
+
+    setMessage(`💥 ${rarityInfo.name} 개봉! ${randomReward} x${itemAmount} 획득!`);
+
+    setDrops((prev) => prev.filter((d) => d.id !== dropId));
+  }
+
+  function sellItem(itemId) {
+    const item = inventory.find((i) => i.id === itemId);
+
+    if (!item) return;
+
+    if (item.rarity === 'chaos') {
+      setCrystals((prev) => prev + sellPrices.chaos);
+      setMessage('🌈 카오스 아이템 판매! +100 크리스탈');
+    } else {
+      const value = sellPrices[item.rarity] || 100;
+      setCoins((prev) => prev + value);
+      setMessage(`💰 아이템 판매 완료! +${value} 코인`);
+    }
+
+    setInventory((prev) => prev.filter((i) => i.id !== itemId));
+  }
+
+  function startBossBattle() {
+    setScreen('boss');
+    setPlayerHp(6000);
+    setBossHp(100000);
+    setHitCount(0);
+    setUltimateReady(false);
+    setBossResult('');
+    bossRewardClaimedRef.current = false;
+
+    playerRef.current = {
+      x: 80,
+      y: 250,
+      bullets: 3,
+      reloads: [0, 0, 0],
+    };
+
+    bossRef.current = {
+      x: 700,
+      y: 220,
+      direction: 1,
+    };
+
+    bulletsRef.current = [];
+    bossBulletsRef.current = [];
+  }
+
+  function leaveBossBattle() {
+    setScreen('main');
+
+    if (gameLoopRef.current) {
+      cancelAnimationFrame(gameLoopRef.current);
+    }
+  }
+
+  function fireNormalAttack() {
+    const player = playerRef.current;
+
+    if (player.bullets <= 0 || bossResult) return;
+
+    player.bullets -= 1;
+
+    const reloadIndex = player.reloads.findIndex((v) => v === 0);
+
+    if (reloadIndex !== -1) {
+      player.reloads[reloadIndex] = Date.now();
+    }
+
+    for (let i = 0; i < 6; i++) {
+      setTimeout(() => {
+        bulletsRef.current.push({
+          x: player.x + 48,
+          y: player.y + 25 + (Math.random() * 8 - 4),
+          speed: 18,
+          damage: 300,
+          radius: 5,
+          trail: [],
+          spread: 0,
+          lineWidth: 18,
+          pulse: Math.random() * 2,
+        });
+      }, i * 70);
+    }
+  }
+
+  function fireUltimate() {
+    if (!ultimateReady || bossResult) return;
+
+    for (let i = 0; i < 40; i++) {
+      setTimeout(() => {
+        const angleOffset = (Math.random() * 12 - 6) * 0.35;
+
+        bulletsRef.current.push({
+          x: playerRef.current.x + 50,
+          y: playerRef.current.y + 25 + angleOffset,
+          speed: 24,
+          damage: 600,
+          radius: 8,
+          trail: [],
+          spread: angleOffset * 0.08,
+          lineWidth: 28,
+          pulse: Math.random() * 5,
+          ultimate: true,
+        });
+      }, i * 35);
+    }
+
+    setUltimateReady(false);
+    setHitCount(0);
+    setMessage('🔥 궁극기 발동!');
+  }
+
+  useEffect(() => {
+    if (screen !== 'boss') return;
+
+    const keyDown = (e) => {
+      keysRef.current[e.key.toLowerCase()] = true;
+
+      if (e.key === ' ') {
+        e.preventDefault();
+        fireNormalAttack();
+      }
+
+      if (e.key.toLowerCase() === 'g') {
+        fireUltimate();
+      }
+    };
+
+    const keyUp = (e) => {
+      keysRef.current[e.key.toLowerCase()] = false;
+    };
+
+    window.addEventListener('keydown', keyDown);
+    window.addEventListener('keyup', keyUp);
+
+    return () => {
+      window.removeEventListener('keydown', keyDown);
+      window.removeEventListener('keyup', keyUp);
+    };
+  }, [screen, ultimateReady, bossResult]);
+
+  useEffect(() => {
+    if (screen !== 'boss') return;
+
+    const canvas = canvasRef.current;
+
+    if (!canvas) return;
+
+    const ctx = canvas.getContext('2d');
+
+    let lastBossShot = 0;
+
+    function gameLoop() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = '#050816';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const player = playerRef.current;
+      const boss = bossRef.current;
+
+      if (
+        !bossResult &&
+        Date.now() - lastDamageTimeRef.current >= 3000 &&
+        Date.now() - lastHealTimeRef.current >= 1000
+      ) {
+        lastHealTimeRef.current = Date.now();
+
+        setPlayerHp((prev) => Math.min(6000, prev + 150));
+      }
+
+      if (!bossResult) {
+        if (keysRef.current['w']) {
+          player.y -= 6;
+        }
+
+        if (keysRef.current['s']) {
+          player.y += 6;
+        }
+      }
+
+      player.y = Math.max(20, Math.min(520, player.y));
+
+      player.reloads = player.reloads.map((reloadTime) => {
+        if (reloadTime === 0) return 0;
+
+        if (Date.now() - reloadTime > 2000) {
+          player.bullets = Math.min(3, player.bullets + 1);
+          return 0;
+        }
+
+        return reloadTime;
+      });
+
+      if (!bossResult) {
+        boss.y += boss.direction * 2;
+
+        if (boss.y < 60 || boss.y > 400) {
+          boss.direction *= -1;
+        }
+      }
+
+      if (!bossResult && Date.now() - lastBossShot > 700) {
+        lastBossShot = Date.now();
+
+        for (let i = -1; i <= 1; i++) {
+          bossBulletsRef.current.push({
+            x: boss.x,
+            y: boss.y + 40,
+            speed: 7,
+            offset: i * 2,
+          });
+        }
+      }
+
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(player.x, player.y, 50, 50);
+
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(boss.x, boss.y, 100, 100);
+
+      bulletsRef.current = bulletsRef.current.filter((bullet) => bullet.x < 950);
+
+      bulletsRef.current.forEach((bullet) => {
+        bullet.x += bullet.speed;
+        bullet.y += bullet.spread || 0;
+
+        bullet.trail = bullet.trail || [];
+
+        bullet.trail.push({
+          x: bullet.x,
+          y: bullet.y,
+        });
+
+        if (bullet.trail.length > 8) {
+          bullet.trail.shift();
+        }
+
+        bullet.trail.forEach((trailPoint, trailIndex) => {
+          const alpha = trailIndex / bullet.trail.length;
+
+          ctx.strokeStyle = bullet.ultimate
+            ? `rgba(255,80,80,${alpha})`
+            : `rgba(255,240,120,${alpha * 0.9})`;
+          ctx.lineWidth = (bullet.lineWidth || 10) * alpha;
+          ctx.beginPath();
+          ctx.moveTo(trailPoint.x - 18, trailPoint.y);
+          ctx.lineTo(trailPoint.x + 4, trailPoint.y);
+          ctx.stroke();
+        });
+
+        ctx.fillStyle = bullet.ultimate ? '#ffb4b4' : '#fff7b1';
+        ctx.beginPath();
+        ctx.arc(
+          bullet.x,
+          bullet.y,
+          (bullet.radius || 5) + Math.sin(Date.now() * 0.02 + (bullet.pulse || 0)) * 1.2,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+
+        ctx.strokeStyle = bullet.ultimate ? '#ef4444' : '#facc15';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(bullet.x, bullet.y, (bullet.radius || 5) + 2, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (
+          bullet.x > boss.x &&
+          bullet.x < boss.x + 100 &&
+          bullet.y > boss.y &&
+          bullet.y < boss.y + 100
+        ) {
+          bullet.hit = true;
+
+          setBossHp((prev) => {
+            const next = Math.max(0, prev - bullet.damage);
+
+            if (next <= 0) {
+              setBossResult('🎉 승리!');
+
+              if (!bossRewardClaimedRef.current) {
+                bossRewardClaimedRef.current = true;
+                setCoins((c) => c + 10000);
+                setCrystals((c) => c + 200);
+                setMessage('🏆 보스 처치 보상: 10000 코인 + 200 크리스탈 획득!');
+              }
+            }
+
+            return next;
+          });
+
+          setHitCount((prev) => {
+            const next = prev + 1;
+
+            if (next >= 100) {
+              setUltimateReady(true);
+            }
+
+            return next;
+          });
+        }
+      });
+
+      bulletsRef.current = bulletsRef.current.filter((b) => !b.hit);
+
+      bossBulletsRef.current = bossBulletsRef.current.filter((bullet) => bullet.x > -20);
+
+      bossBulletsRef.current.forEach((bullet) => {
+        bullet.x -= bullet.speed;
+        bullet.y += bullet.offset;
+
+        ctx.fillStyle = '#f43f5e';
+        ctx.beginPath();
+        ctx.arc(bullet.x, bullet.y, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (
+          bullet.x > player.x &&
+          bullet.x < player.x + 50 &&
+          bullet.y > player.y &&
+          bullet.y < player.y + 50
+        ) {
+          bullet.hit = true;
+          lastDamageTimeRef.current = Date.now();
+
+          setPlayerHp((prev) => {
+            const next = Math.max(0, prev - 300);
+
+            if (next <= 0) {
+              setBossResult('💀 패배!');
+            }
+
+            return next;
+          });
+        }
+      });
+
+      bossBulletsRef.current = bossBulletsRef.current.filter((b) => !b.hit);
+
+      if (!bossResult) {
+        gameLoopRef.current = requestAnimationFrame(gameLoop);
+      }
+    }
+
+    gameLoop();
+
+    return () => {
+      if (gameLoopRef.current) {
+        cancelAnimationFrame(gameLoopRef.current);
+      }
+    };
+  }, [screen, bossResult]);
+
+  const playerAmmo = useMemo(() => {
+    return playerRef.current.bullets;
+  }, [playerHp, bossHp, hitCount, bossResult]);
+
+  if (screen === 'boss') {
+    return (
+      <div className="min-h-screen bg-black text-white flex flex-col items-center p-6">
+        <h1 className="text-5xl font-black mb-4 text-red-500">⚔️ 보스전</h1>
+
+        <div className="flex gap-8 mb-4 text-xl font-bold flex-wrap justify-center">
+          <div>❤️ 플레이어: {playerHp}</div>
+          <div>👹 보스: {bossHp}</div>
+          <div>🎯 히트: {hitCount}/100</div>
+          <div>🔫 탄환: {playerAmmo}/3</div>
+        </div>
+
+        <div className="mb-4 text-yellow-300 font-black text-xl text-center">
+          {ultimateReady
+            ? '🔥 궁극기 준비 완료! G 키 사용'
+            : '일반 공격으로 궁극기 충전 중'}
+        </div>
+
+        <canvas
+          ref={canvasRef}
+          width={900}
+          height={600}
+          className="border-4 border-white rounded-3xl bg-slate-900 shadow-2xl max-w-full"
+        />
+
+        <div className="mt-6 text-center leading-8 text-lg">
+          🎮 조작법
+          <br />W / S : 이동
+          <br />SPACE : 6연발 일반 공격
+          <br />G : 궁극기
+        </div>
+
+        {bossResult && (
+          <div className="mt-6 flex flex-col items-center gap-4">
+            <div className="text-4xl font-black text-yellow-300 animate-pulse">
+              {bossResult}
+            </div>
+
+            <button
+              onClick={leaveBossBattle}
+              className="px-8 py-4 rounded-2xl bg-yellow-400 text-black hover:scale-105 transition-all font-black text-xl"
+            >
+              🏠 메인 화면으로
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-black text-white p-6 flex flex-col items-center overflow-hidden">
+      <h1 className="text-5xl font-black mb-6 bg-gradient-to-r from-pink-400 to-cyan-400 bg-clip-text text-transparent text-center">
+        브롤스타즈 카오스 드롭
+      </h1>
+
+      <button
+        onClick={startBossBattle}
+        className="mb-8 px-8 py-4 rounded-2xl bg-red-500 hover:bg-red-400 font-black text-xl hover:scale-105 transition-all"
+      >
+        ⚔️ 보스전 시작
+      </button>
+
+      <div className="flex flex-col items-center gap-6 mb-10">
+        <div className="relative flex items-center justify-center">
+          <div className="absolute -top-5 text-4xl z-10">🔻</div>
+
+          <div
+            className="w-72 h-72 rounded-full border-[10px] border-yellow-300 relative overflow-hidden shadow-[0_0_60px_rgba(255,215,0,0.6)]"
+            style={{
+              transform: `rotate(${wheelRotation}deg)`,
+              transition: isSpinning
+                ? 'transform 3s cubic-bezier(0.17,0.67,0.12,0.99)'
+                : 'none',
+              background:
+                'conic-gradient(#facc15 0deg 90deg, #38bdf8 90deg 180deg, #a855f7 180deg 270deg, #ef4444 270deg 360deg)',
+            }}
+          >
+            <div className="absolute inset-0 flex items-center justify-center text-5xl font-black text-black">
+              🎰
+            </div>
+          </div>
+        </div>
+
+        <button
+          onClick={spinWheel}
+          disabled={isSpinning}
+          className="px-8 py-4 rounded-2xl bg-yellow-400 text-black font-black hover:scale-105 transition-all disabled:opacity-50"
+        >
+          {isSpinning ? '🎰 돌리는 중...' : '🎰 돌림판 돌리기 (-500💎)'}
+        </button>
+
+        <button
+          onClick={buyDrop}
+          className="px-6 py-3 rounded-2xl bg-cyan-500 font-bold hover:scale-105 transition-all"
+        >
+          💳 드롭 구매 (1000)
+        </button>
+      </div>
+
+      <div className="flex flex-wrap gap-6 items-center justify-center mb-4 text-2xl font-bold">
+        <div>💰 코인: {coins}</div>
+        <div className="text-cyan-300">💎 크리스탈: {crystals}</div>
+      </div>
+
+      <div className="mb-8 text-lg text-center bg-white/10 px-6 py-3 rounded-2xl max-w-xl">
+        {message}
+      </div>
+
+      <div className="flex flex-wrap justify-center gap-6 w-full max-w-7xl">
+        {drops.map((drop) => (
+          <div
+            key={drop.id}
+            className={`w-72 h-72 rounded-[40px] bg-gradient-to-br ${
+              rarityData[drop.rarity]?.color || rarityData.rare.color
+            } flex flex-col items-center justify-center border-4 border-white/20 shadow-2xl relative ${
+              rarityData[drop.rarity]?.glow || ''
+            }`}
+          >
+            <div className="text-3xl font-black mb-4">
+              {rarityData[drop.rarity]?.name || '희귀'}
+            </div>
+
+            <div className="text-8xl mb-3 animate-bounce">
+              {rarityData[drop.rarity]?.icon || '🌈'}
+            </div>
+
+            <div className="text-sm opacity-80 mb-4 text-center px-4">
+              브롤스타즈 스타일 카오스 드롭
+            </div>
+
+            <div className="flex flex-col gap-3 items-center">
+              <div className="text-sm bg-black/30 px-4 py-2 rounded-xl">
+                남은 강화 기회: {drop.upgradeChances}
+              </div>
+
+              {upgradeEffects && (
+                <div className="absolute text-6xl animate-ping">💥</div>
+              )}
+
+              <button
+                onClick={() => processDrop(drop.id)}
+                className="px-8 py-4 rounded-2xl bg-yellow-400 text-black font-black hover:scale-105 transition-all text-lg"
+              >
+                {drop.upgradeChances > 0 ? '⬆ 강화 시도' : '🎁 개봉'}
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-10 mb-6">
+        <button
+          onClick={() => setShowInventory(!showInventory)}
+          className="px-8 py-4 rounded-2xl bg-purple-500 hover:bg-purple-400 transition-all font-black text-lg hover:scale-105"
+        >
+          {showInventory
+            ? '❌ 인벤토리 닫기'
+            : `📦 인벤토리 열기 (${inventory.length})`}
+        </button>
+      </div>
+
+      {showInventory && (
+        <div className="mt-4 w-full max-w-xl bg-white/5 rounded-3xl p-6 mb-20">
+          <h2 className="text-2xl font-bold mb-4">📦 인벤토리</h2>
+
+          {inventory.length === 0 ? (
+            <p className="text-gray-400">아이템이 없습니다.</p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {inventory.map((item) => (
+                <div
+                  key={item.id}
+                  className="bg-white/10 rounded-xl px-4 py-3 border border-white/10 hover:border-yellow-400 transition-all flex items-center justify-between gap-4"
+                >
+                  <div>{item.name}</div>
+
+                  <button
+                    onClick={() => sellItem(item.id)}
+                    className="px-4 py-2 rounded-xl bg-green-500 hover:bg-green-400 text-white font-bold transition-all whitespace-nowrap"
+                  >
+                    {item.rarity === 'chaos'
+                      ? '💎 판매 (+100 크리스탈)'
+                      : `💰 판매 (+${sellPrices[item.rarity] || 100})`}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<ChaosDropGame />);
+
+  </script>
+</body>
+</html>
